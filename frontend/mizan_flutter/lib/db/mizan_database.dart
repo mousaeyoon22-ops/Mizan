@@ -90,7 +90,7 @@ class MizanUuidV7 {
 class MizanDatabase {
   static Database? _db;
   static const String _dbName = 'mizan_universal_core_v32.db';
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static Future<Database> instance() async {
     if (_db != null) return _db!;
@@ -106,6 +106,9 @@ class MizanDatabase {
         if (oldVersion < 2) {
           await _createAllRelationalTables(db);
           await _migrateFromV32CoreState(db);
+        }
+        if (oldVersion < 3) {
+          await _createV3NotificationsAndIndexes(db);
         }
       },
     );

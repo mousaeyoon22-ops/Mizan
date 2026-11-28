@@ -4,6 +4,7 @@ import '../models/mizan_models.dart';
 import '../outputs/mizan_outputs.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../widgets/mizan_guidance.dart';
 import '../widgets/mizan_widgets.dart';
 
 class InventoryScreen extends StatelessWidget {
@@ -16,10 +17,11 @@ class InventoryScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(store.t('nav_inventory')),
         actions: [
+          MizanGuidance.helpButton(context, 'inventory'),
           IconButton(
             tooltip: store.t('import_csv'),
             icon: const Icon(Icons.upload_file_outlined),
-            onPressed: () => _handleCsvDryRunImport(context),
+            onPressed: () => _handleMultiFormatItemImport(context),
           ),
           IconButton(
             tooltip: store.t('export_csv'),
@@ -28,68 +30,88 @@ class InventoryScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: ListView.builder(
+      body: ListView(
         padding: const EdgeInsets.all(14),
-        itemCount: store.items.length,
-        itemBuilder: (ctx, i) {
-          final it = store.items[i];
-          return Card(
-            margin: const EdgeInsets.only(bottom: 10),
+        children: [
+          Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          it.localAlias.isNotEmpty ? '${it.localAlias} (${it.name})' : it.name,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      MizanBadge(text: it.mgid, color: MizanColors.info),
-                    ],
+                  FilledButton.icon(
+                    onPressed: () => _handleMultiFormatItemImport(context),
+                    icon: const Icon(Icons.upload_file_outlined, size: 18),
+                    label: Text(store.t('import_csv')),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'المخزن: ${it.warehouse} (${it.binLocation}) · الرصيد: ${it.stockQty.toStringAsFixed(1)} ${it.baseUnit} · البيع: ${it.salePrice} · التكلفة: ${it.costPrice}',
-                    style: const TextStyle(fontSize: 12.5),
-                  ),
-                  if (it.expiryDate.isNotEmpty || it.barcode.isNotEmpty)
-                    Text(
-                      'باركود: ${it.barcode} · دفعة: ${it.batchNo} · صلاحية: ${it.expiryDate}',
-                      style: const TextStyle(fontSize: 11.5, color: MizanColors.muted),
-                    ),
-                  if (it.units.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: it.units
-                          .map((u) => MizanBadge(text: '${u.name} ×${u.factorToBase}', color: MizanColors.primary))
-                          .toList(),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      OutlinedButton(
-                        onPressed: () => _openStocktakeDialog(context, it),
-                        child: const Text('جرد مخزني'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => _openTransferDialog(context, it),
-                        child: const Text('تحويل مخزني'),
-                      ),
-                    ],
+                  OutlinedButton.icon(
+                    onPressed: () => MizanOutputs.exportItemsCsv(store.items),
+                    icon: const Icon(Icons.table_chart_outlined, size: 18),
+                    label: const Text('قالب / تصدير الأصناف'),
                   ),
                 ],
               ),
             ),
-          );
-        },
+          ),
+          const SizedBox(height: 10),
+          ...store.items.map((it) => Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              it.localAlias.isNotEmpty ? '${it.localAlias} (${it.name})' : it.name,
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          MizanBadge(text: it.mgid, color: MizanColors.info),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'المخزن: ${it.warehouse} (${it.binLocation}) · الرصيد: ${it.stockQty.toStringAsFixed(1)} ${it.baseUnit} · البيع: ${it.salePrice} · التكلفة: ${it.costPrice}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      if (it.expiryDate.isNotEmpty || it.barcode.isNotEmpty)
+                        Text(
+                          'باركود: ${it.barcode} · دفعة: ${it.batchNo} · صلاحية: ${it.expiryDate}',
+                          style: const TextStyle(fontSize: 11.5, color: MizanColors.muted),
+                        ),
+                      if (it.units.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: it.units
+                              .map((u) => MizanBadge(text: '${u.name} ×${u.factorToBase}', color: MizanColors.primary))
+                              .toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => _openStocktakeDialog(context, it),
+                            child: const Text('جرد مخزني'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _openTransferDialog(context, it),
+                            child: const Text('تحويل مخزني'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openAddMultiUnitItemDialog(context),
@@ -99,21 +121,23 @@ class InventoryScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _handleCsvDryRunImport(BuildContext context) async {
-    final res = await MizanOutputs.pickCsvForDryRun();
+  Future<void> _handleMultiFormatItemImport(BuildContext context) async {
+    final res = await MizanOutputs.pickMultiFormatFileForDryRun(includeContactsVcf: false);
     if (res == null || !context.mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('معاينة الاستيراد التجريبي (Dry-Run): ${res.fileName}'),
+        title: Text('معاينة إضافة وتحديث الأصناف (${res.format})'),
         content: SizedBox(
           width: double.maxFinite,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('عدد الصفوف الصالحة للاستيراد: ${res.previewRows.length}'),
-              if (res.warnings.isNotEmpty) Text('تحذيرات: ${res.warnings.join(" | ")}', style: const TextStyle(color: MizanColors.danger)),
+              Text('الملف: ${res.fileName}'),
+              Text('الصفوف الصالحة (إضافة جديد + تحديث الموجود حسب SKU/MGID/الباركود): ${res.previewRows.length}'),
+              if (res.warnings.isNotEmpty)
+                Text('تحذيرات: ${res.warnings.join(" | ")}', style: const TextStyle(color: MizanColors.danger)),
               const SizedBox(height: 8),
               ...res.previewRows.take(5).map((r) => Text('• ${r.values.take(3).join(" — ")}', style: const TextStyle(fontSize: 12))),
             ],
@@ -123,13 +147,19 @@ class InventoryScreen extends StatelessWidget {
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(store.t('cancel'))),
           FilledButton(
             onPressed: () async {
-              final count = await store.importItemsFromDryRun(res.previewRows);
+              final stats = await store.importOrUpdateItemsFromDryRun(res.previewRows);
               if (ctx.mounted) {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم اعتماد استيراد $count صنف مع توليد معرّفات MGID.')));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'اكتمل الاستيراد الذكي: أُضيف ${stats['inserted']} صنف جديد، وحُدّث ${stats['updated']} صنف قائم.',
+                    ),
+                  ),
+                );
               }
             },
-            child: const Text('اعتماد الاستيراد'),
+            child: const Text('اعتماد الإضافة والتحديث'),
           ),
         ],
       ),

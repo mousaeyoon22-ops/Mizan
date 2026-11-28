@@ -30,7 +30,7 @@ class FinancialAuditSnapshot {
   final double totalEquity;
   final String latestChainHash;
   final int verifiedEntryCount;
-  final double trustScore; // 0..100 derived from SHA-256 verified ledger
+  final double trustScore;
 
   FinancialAuditSnapshot({
     required this.asOfDate,
@@ -69,8 +69,6 @@ class ParsedRemittance {
 class IfrsEngine {
   static double _round4(double v) => (v * 10000).round() / 10000.0;
 
-  /// Reproduces Trial Balance, IAS 1 Income Statement, Balance Sheet & SHA-256 Chain
-  /// strictly from journal_headers + journal_lines up to [asOfDate].
   static FinancialAuditSnapshot compute({
     required List<MizanAccount> accounts,
     required List<JournalHeader> journals,
@@ -84,7 +82,7 @@ class IfrsEngine {
     final Map<String, double> crMap = {};
     final Map<String, String> nameMap = {};
 
-    String prevHash = 'GENESIS_MIZAN_V33_IFRS';
+    String prevHash = 'GENESIS_MIZAN_V34_IFRS';
     int verified = 0;
 
     final filtered = journals.where((j) {
@@ -153,7 +151,6 @@ class IfrsEngine {
     final netProfit = _round4(rev - exp);
     final totalEquity = _round4(eq + netProfit);
 
-    // Ledger-Backed Trust & Reputation Score (0..100)
     final double balanceFactor = (sumDr - sumCr).abs() < 0.01 ? 50.0 : 0.0;
     final double volumeFactor = verified == 0 ? 35.0 : (verified >= 20 ? 50.0 : 35.0 + verified * 0.75);
     final double trust = (balanceFactor + volumeFactor).clamp(0.0, 100.0);
@@ -175,9 +172,9 @@ class IfrsEngine {
     );
   }
 
-  /// Smart SMS/WhatsApp Remittance Parser (extracts amount, currency, reference, sender).
   static ParsedRemittance parseRemittanceText(String text) {
-    final amountMatch = RegExp(r'(?:بمبلغ|مبلغ|Amount|Amt)[:\s]*(\d[\d,\.]{0,12})', caseSensitive: false).firstMatch(text) ?? RegExp(r'(\d[\d,\.]{1,12})').firstMatch(text);
+    final amountMatch = RegExp(r'(?:بمبلغ|مبلغ|Amount|Amt)[:\s]*(\d[\d,\.]{0,12})', caseSensitive: false).firstMatch(text) ??
+        RegExp(r'(\d[\d,\.]{1,12})').firstMatch(text);
     final amount = amountMatch != null
         ? double.tryParse(amountMatch.group(1)!.replaceAll(',', ''))
         : null;
@@ -188,6 +185,8 @@ class IfrsEngine {
       currency = 'SAR';
     } else if (text.contains('ريال يمني') || upper.contains('YER') || text.contains('يمني')) {
       currency = 'YER';
+    } else if (upper.contains('CNY') || text.contains('يوان')) {
+      currency = 'CNY';
     } else if (upper.contains('AED') || text.contains('درهم')) {
       currency = 'AED';
     } else if (upper.contains('EUR') || text.contains('يورو')) {

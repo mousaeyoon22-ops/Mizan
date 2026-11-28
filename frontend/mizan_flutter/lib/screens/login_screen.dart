@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../l10n/mizan_l10n.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../widgets/mizan_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   final MizanStore store;
@@ -39,20 +40,24 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.balance_rounded, size: 64, color: MizanColors.primary),
-                  const SizedBox(height: 16),
+                  Center(child: ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/images/mizan_logo.jpg', width: 92, height: 92, fit: BoxFit.cover))),
+                  const SizedBox(height: 14),
                   Text(
                     s.t('app_title'),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
                   ),
+                  const SizedBox(height: 12),
+                  Center(child: MizanMottoBanner(motto: s.t('motto'))),
                   const SizedBox(height: 8),
+                  Text(s.t('charter'), textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5)),
+                  const SizedBox(height: 12),
                   Text(
                     s.t('login_subtitle'),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: MizanColors.muted),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 22),
                   Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 8,
@@ -66,7 +71,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 22),
                   TextField(
                     controller: _emailCtrl,
                     decoration: InputDecoration(

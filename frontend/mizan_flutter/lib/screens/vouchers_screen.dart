@@ -3,6 +3,7 @@ import '../engine/ifrs_engine.dart';
 import '../models/mizan_models.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../widgets/mizan_guidance.dart';
 import '../widgets/mizan_widgets.dart';
 
 class VouchersScreen extends StatelessWidget {
@@ -15,6 +16,7 @@ class VouchersScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(store.t('nav_vouchers')),
         actions: [
+          MizanGuidance.helpButton(context, 'vouchers'),
           IconButton(
             tooltip: 'لصق رسالة حوالة ذكي',
             icon: const Icon(Icons.sms_outlined),

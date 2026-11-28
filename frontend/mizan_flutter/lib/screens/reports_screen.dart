@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../outputs/mizan_outputs.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../widgets/mizan_guidance.dart';
 import '../widgets/mizan_widgets.dart';
 
 class ReportsScreen extends StatefulWidget {
@@ -28,6 +29,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         appBar: AppBar(
           title: Text(s.t('nav_reports')),
           actions: [
+          MizanGuidance.helpButton(context, 'reports'),
             IconButton(
               tooltip: 'إعادة إنتاج التقرير بتاريخ سابق',
               icon: const Icon(Icons.history_rounded),
@@ -51,6 +53,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   snap: snap,
                   entityName: s.entityName,
                   bookCurrency: curr,
+                  seal: s.sealConfig,
                 );
                 await MizanOutputs.sharePdfToWhatsApp(
                   bytes: bytes,
@@ -61,6 +64,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
           ],
           bottom: const TabBar(
+            isScrollable: true,
             tabs: [
               Tab(text: 'ميزان المراجعة'),
               Tab(text: 'قائمة الدخل والميزانية'),
@@ -73,6 +77,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ListView(
               padding: const EdgeInsets.all(14),
               children: [
+                Center(child: MizanMottoBanner(motto: s.t('motto'), compact: true)),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -144,6 +150,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ListView(
               padding: const EdgeInsets.all(14),
               children: [
+                Center(child: MizanMottoBanner(motto: s.t('motto'), compact: true)),
+                const SizedBox(height: 12),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),

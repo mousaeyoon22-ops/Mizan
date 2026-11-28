@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import '../db/mizan_database.dart';
 import '../l10n/mizan_l10n.dart';
 import '../models/mizan_models.dart';
+import '../outputs/mizan_outputs.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../widgets/mizan_guidance.dart';
 import '../widgets/mizan_widgets.dart';
 
 class AccountsScreen extends StatelessWidget {
@@ -18,6 +20,17 @@ class AccountsScreen extends StatelessWidget {
         appBar: AppBar(
           title: Text(store.t('nav_accounts')),
           actions: [
+            MizanGuidance.helpButton(context, 'accounts'),
+            IconButton(
+              tooltip: store.t('import_customers'),
+              icon: const Icon(Icons.contact_phone_outlined),
+              onPressed: () => _handleCustomerFileImport(context),
+            ),
+            IconButton(
+              tooltip: 'تصدير العملاء CSV',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () => MizanOutputs.exportCustomersCsv(store.accounts),
+            ),
             IconButton(
               tooltip: 'إقفال الفترة المالية',
               icon: Icon(store.fiscalLockDate != null ? Icons.lock : Icons.lock_open),
@@ -26,7 +39,7 @@ class AccountsScreen extends StatelessWidget {
           ],
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'دليل الحسابات'),
+              Tab(text: 'دليل الحسابات والعملاء'),
               Tab(text: 'الأصول الثابتة'),
               Tab(text: 'الموازنات'),
             ],
@@ -40,48 +53,265 @@ class AccountsScreen extends StatelessWidget {
           ],
         ),
         floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => _showAddAccountDialog(context),
+          onPressed: () => _showAccountDialog(context),
           icon: const Icon(Icons.add),
-          label: const Text('حساب جديد'),
+          label: const Text('حساب / عميل جديد'),
         ),
       ),
     );
   }
 
   Widget _buildAccountsTab(BuildContext context) {
-    return ListView.builder(
+    return ListView(
       padding: const EdgeInsets.all(14),
-      itemCount: store.accounts.length,
-      itemBuilder: (ctx, i) {
-        final a = store.accounts[i];
-        final displayName = MizanL10n.localizedName(store.languageCode, a.name, a.nameI18n);
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: MizanColors.primarySoft,
-              child: Text(a.code.length >= 2 ? a.code.substring(0, 2) : a.code,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MizanColors.primary)),
-            ),
-            title: Text('$displayName (${a.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Wrap(
-              spacing: 6,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                Text('${a.type.name} · ${a.currency} · ${a.defaultWarehouse}'),
-                if (a.isOverCreditLimit)
-                  const MizanBadge(text: 'تجاوز سقف المديونية!', color: MizanColors.danger),
+                FilledButton.icon(
+                  onPressed: () => _handleCustomerFileImport(context),
+                  icon: const Icon(Icons.upload_file_outlined, size: 18),
+                  label: Text(store.t('import_customers')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => MizanOutputs.exportCustomersCsv(store.accounts),
+                  icon: const Icon(Icons.table_chart_outlined, size: 18),
+                  label: const Text('قالب / تصدير العملاء'),
+                ),
               ],
             ),
-            trailing: Text(
-              '${a.balance.toStringAsFixed(2)} ${a.currency}',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: a.balance >= 0 ? MizanColors.primary : MizanColors.danger,
+          ),
+        ),
+        const SizedBox(height: 10),
+        ...store.accounts.map((a) {
+          final displayName = MizanL10n.localizedName(store.languageCode, a.name, a.nameI18n);
+          return Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              onTap: () => _openAccountDetailSheet(context, a),
+              leading: CircleAvatar(
+                backgroundColor: MizanColors.primarySoft,
+                child: Text(
+                  a.code.length >= 2 ? a.code.substring(0, 2) : a.code,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MizanColors.primary),
+                ),
+              ),
+              title: Text('$displayName (${a.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Text('${MizanL10n.accountTypeLabel(store.languageCode, a.type.name)} · ${a.currency}${a.phone.isNotEmpty ? " · ${a.phone}" : ""}'),
+                  if (a.isOverCreditLimit)
+                    const MizanBadge(text: 'تجاوز سقف المديونية!', color: MizanColors.danger),
+                ],
+              ),
+              trailing: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${a.balance.toStringAsFixed(2)} ${a.currency}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: a.balance >= 0 ? MizanColors.primary : MizanColors.danger,
+                    ),
+                  ),
+                  const Text('اضغط للتحرير / العهدة', style: TextStyle(fontSize: 10, color: MizanColors.muted)),
+                ],
               ),
             ),
+          );
+        }),
+      ],
+    );
+  }
+
+  void _openAccountDetailSheet(BuildContext context, MizanAccount acc) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('${acc.name} (${acc.code})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text('الهاتف: ${acc.phone.isEmpty ? "غير مسجل" : acc.phone} · الرصيد الحالي: ${acc.balance.toStringAsFixed(2)} ${acc.currency}'),
+              Text('المخزن الافتراضي: ${acc.defaultWarehouse} · سقف المديونية: ${acc.creditLimit}'),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openCustodyBalanceDialog(context, acc);
+                },
+                icon: const Icon(Icons.account_balance_wallet_outlined),
+                label: const Text('إضافة عهدة / ذمة / رصيد افتتاحي على هذا الحساب'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _showAccountDialog(context, existing: acc);
+                },
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('تحرير بيانات العميل / الحساب'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final msg = '${store.entityName}\nكشف رصيد: ${acc.name}\nالرصيد الحالي: ${acc.balance.toStringAsFixed(2)} ${acc.currency}\n«${store.t('motto')}»';
+                      MizanOutputs.sendDirectWhatsApp(acc.phone, msg);
+                    },
+                    icon: const Icon(Icons.chat_outlined, size: 17),
+                    label: const Text('واتساب مباشر'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final msg = '${store.entityName} - رصيد ${acc.name}: ${acc.balance.toStringAsFixed(2)} ${acc.currency}';
+                      MizanOutputs.sendDirectSms(acc.phone, msg);
+                    },
+                    icon: const Icon(Icons.sms_outlined, size: 17),
+                    label: const Text('رسالة SMS'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final msg = '${store.entityName}\nAccount: ${acc.name}\nBalance: ${acc.balance.toStringAsFixed(2)} ${acc.currency}\n${store.t('motto')}';
+                      MizanOutputs.sendDirectEmail(subject: '${store.entityName} — ${acc.name}', body: msg);
+                    },
+                    icon: const Icon(Icons.email_outlined, size: 17),
+                    label: const Text('بريد إلكتروني'),
+                  ),
+                ],
+              ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
+    );
+  }
+
+  void _openCustodyBalanceDialog(BuildContext context, MizanAccount party) {
+    final amtCtrl = TextEditingController();
+    final descCtrl = TextEditingController(text: 'إثبات عهدة / ذمة على ${party.name}');
+    bool isDebit = true;
+    String contraId = 'acc-eq';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          title: Text('إضافة عهدة / ذمة: ${party.name}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: 'المبلغ (${party.currency})'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<bool>(
+                  value: isDebit,
+                  decoration: const InputDecoration(labelText: 'طبيعة الحركة'),
+                  items: const [
+                    DropdownMenuItem(value: true, child: Text('مدين عليه (عهدة / ذمة لنا)')),
+                    DropdownMenuItem(value: false, child: Text('دائن له (رصيد له / دفعة مقدمة)')),
+                  ],
+                  onChanged: (v) => setSt(() => isDebit = v ?? true),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: store.accounts.any((a) => a.id == contraId) ? contraId : store.accounts.first.id,
+                  decoration: const InputDecoration(labelText: 'الحساب المقابل للترحيل'),
+                  items: store.accounts.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
+                  onChanged: (v) => setSt(() => contraId = v ?? contraId),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'البيان')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(store.t('cancel'))),
+            FilledButton(
+              onPressed: () async {
+                final err = await store.postPartyCustodyOrBalance(
+                  party: party,
+                  amount: double.tryParse(amtCtrl.text) ?? 0,
+                  isDebitOnParty: isDebit,
+                  description: descCtrl.text,
+                  contraAccountId: contraId,
+                );
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(err ?? 'تم إثبات العهدة/الذمة بقيد مزدوج موثّق بـ SHA-256.')),
+                  );
+                }
+              },
+              child: Text(store.t('save')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleCustomerFileImport(BuildContext context) async {
+    final res = await MizanOutputs.pickMultiFormatFileForDryRun(includeContactsVcf: true);
+    if (res == null || !context.mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('معاينة استيراد العملاء (${res.format})'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('الملف: ${res.fileName}'),
+              Text('عدد السجلات الجاهزة للاستيراد: ${res.previewRows.length}'),
+              if (res.warnings.isNotEmpty)
+                Text('ملاحظات: ${res.warnings.join(" | ")}', style: const TextStyle(color: MizanColors.danger)),
+              const SizedBox(height: 8),
+              ...res.previewRows.take(6).map(
+                    (r) => Text(
+                      '• ${r['Name'] ?? r['الاسم'] ?? r['name'] ?? ''} ${r['Phone'] ?? r['الهاتف'] ?? ''}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(store.t('cancel'))),
+          FilledButton(
+            onPressed: () async {
+              final added = await store.importCustomersFromDryRun(res.previewRows);
+              if (ctx.mounted) {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('تم استيراد $added عميل بنجاح! اضغط على أي عميل لتحريره وإضافة العهد والذمم.')),
+                );
+              }
+            },
+            child: const Text('اعتماد الاستيراد'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -185,33 +415,39 @@ class AccountsScreen extends StatelessWidget {
     }
   }
 
-  void _showAddAccountDialog(BuildContext context) {
-    final codeCtrl = TextEditingController(text: '12${store.accounts.length + 10}');
-    final nameCtrl = TextEditingController();
-    final enCtrl = TextEditingController();
-    final limitCtrl = TextEditingController(text: '0');
-    AccountType type = AccountType.customer;
-    String wh = store.warehouses.first;
+  void _showAccountDialog(BuildContext context, {MizanAccount? existing}) {
+    final codeCtrl = TextEditingController(text: existing?.code ?? '12${store.accounts.length + 10}');
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final enCtrl = TextEditingController(text: existing?.nameI18n['en'] ?? '');
+    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+    final limitCtrl = TextEditingController(text: (existing?.creditLimit ?? 0).toString());
+    AccountType type = existing?.type ?? AccountType.customer;
+    String wh = (existing != null && store.warehouses.contains(existing.defaultWarehouse))
+        ? existing.defaultWarehouse
+        : store.warehouses.first;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSt) => AlertDialog(
-          title: const Text('إضافة حساب / طرف جديد'),
+          title: Text(existing == null ? 'إضافة حساب / طرف جديد' : 'تحرير بيانات العميل / الحساب'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'رقم الحساب')),
                 const SizedBox(height: 8),
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'الاسم بالعربية')),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'الاسم')),
                 const SizedBox(height: 8),
                 TextField(controller: enCtrl, decoration: const InputDecoration(labelText: 'English Name (اختياري)')),
+                const SizedBox(height: 8),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'رقم الهاتف')),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<AccountType>(
                   value: type,
                   decoration: const InputDecoration(labelText: 'تصنيف الحساب'),
-                  items: AccountType.values.map((e) => DropdownMenuItem(value: e, child: Text(e.name))).toList(),
+                  isExpanded: true,
+                  items: AccountType.values.map((e) => DropdownMenuItem(value: e, child: Text(MizanL10n.accountTypeLabel(store.languageCode, e.name)))).toList(),
                   onChanged: (v) => setSt(() => type = v ?? AccountType.customer),
                 ),
                 const SizedBox(height: 8),
@@ -235,16 +471,25 @@ class AccountsScreen extends StatelessWidget {
             FilledButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
-                await store.addAccount(MizanAccount(
-                  id: MizanUuidV7.next(),
+                final i18n = Map<String, String>.from(existing?.nameI18n ?? {});
+                if (enCtrl.text.trim().isNotEmpty) i18n['en'] = enCtrl.text.trim();
+                final acc = MizanAccount(
+                  id: existing?.id ?? MizanUuidV7.next(),
                   code: codeCtrl.text.trim(),
                   name: nameCtrl.text.trim(),
-                  nameI18n: enCtrl.text.trim().isNotEmpty ? {'en': enCtrl.text.trim()} : {},
+                  nameI18n: i18n,
                   type: type,
-                  currency: store.bookCurrency,
+                  currency: existing?.currency ?? store.bookCurrency,
+                  phone: phoneCtrl.text.trim(),
                   creditLimit: double.tryParse(limitCtrl.text) ?? 0,
                   defaultWarehouse: wh,
-                ));
+                  balance: existing?.balance ?? 0.0,
+                );
+                if (existing == null) {
+                  await store.addAccount(acc);
+                } else {
+                  await store.updateAccount(acc);
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(store.t('save')),

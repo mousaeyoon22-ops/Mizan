@@ -33,14 +33,19 @@ class _MizanAppState extends State<MizanApp> {
       animation: _store,
       builder: (context, _) {
         final lang = MizanL10n.byCode(_store.languageCode);
+        final materialSupported = MizanL10n.builtIn.map((l) => Locale(l.code)).toList();
+        final effectiveMaterialLocale = MizanL10n.builtIn.any((l) => l.code == lang.code)
+            ? Locale(lang.code)
+            : const Locale('en');
+
         return MaterialApp(
           title: _store.t('app_title'),
           debugShowCheckedModeBanner: false,
           theme: MizanTheme.light(),
           darkTheme: MizanTheme.dark(),
           themeMode: _store.isDarkMode ? ThemeMode.dark : ThemeMode.light,
-          locale: Locale(lang.code),
-          supportedLocales: MizanL10n.supported.map((l) => Locale(l.code)).toList(),
+          locale: effectiveMaterialLocale,
+          supportedLocales: materialSupported,
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,

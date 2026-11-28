@@ -6,8 +6,13 @@ import '../db/mizan_database.dart';
 import '../engine/ifrs_engine.dart';
 import '../l10n/mizan_l10n.dart';
 import '../models/mizan_models.dart';
+import '../models/seal_config.dart';
 
 class MizanStore extends ChangeNotifier {
+  static const List<String> globalCurrencies = [
+    'USD', 'SAR', 'YER', 'AED', 'EGP', 'EUR', 'GBP', 'CNY', 'JPY', 'INR', 'TRY', 'KWD', 'QAR', 'OMR', 'JOD',
+  ];
+
   bool isLoaded = false;
   bool isAuthenticated = false;
   bool isDarkMode = false;
@@ -24,9 +29,13 @@ class MizanStore extends ChangeNotifier {
   int activeSqliteTables = 18;
   String storefrontHandle = 'mizan-main-store';
   String syncEndpointUrl = 'https://api.mizan-cloud.local/v1/sync';
+  OfficialSealConfig sealConfig = const OfficialSealConfig();
+  Map<String, dynamic> notificationPrefs = {'obligations': true, 'inventory': true, 'expiry': true, 'frequency': 'يومي', 'leadDays': 3, 'tone': 'نغمة مالية هادئة'};
+  FinancialAuditSnapshot? _cachedAudit;
 
   List<String> branches = ['الفرع الرئيسي', 'فرع التوزيع الميداني'];
   String currentBranch = 'الفرع الرئيسي';
+  List<Map<String, dynamic>> warehouseRecords = [];
   List<String> warehouses = ['المخزن الرئيسي', 'مخزن التوزيع الميداني'];
   List<String> costCenters = [
     'عام',
@@ -68,6 +77,15 @@ class MizanStore extends ChangeNotifier {
   String t(String key) => MizanL10n.tr(languageCode, key);
   bool get isRtl => MizanL10n.isRtl(languageCode);
 
+  List<String> get availableCurrencies {
+    final set = <String>{bookCurrency, ...globalCurrencies, ...fxRates.map((r) => r.currencyCode)};
+    return set.toList();
+  }
+
+  List<MizanAccount> get cashboxesAndBanks => accounts
+      .where((a) => a.type == AccountType.cashbox || a.type == AccountType.bank)
+      .toList();
+
   double fxRateFor(String currencyCode, {DateTime? asOf}) {
     if (currencyCode == bookCurrency) return 1.0;
     final cutoff = asOf ?? DateTime.now();
@@ -81,17 +99,18 @@ class MizanStore extends ChangeNotifier {
   }
 
   FinancialAuditSnapshot auditSnapshot({DateTime? asOf, String? branch}) {
-    return IfrsEngine.compute(
+    if (asOf == null && branch == null && _cachedAudit != null) return _cachedAudit!;
+    final snap = IfrsEngine.compute(
       accounts: accounts,
       journals: journals,
       asOfDate: asOf ?? DateTime.now().add(const Duration(minutes: 1)),
       branchFilter: branch,
     );
+    if (asOf == null && branch == null) _cachedAudit = snap;
+    return snap;
   }
 
-  double get totalCashBalance => accounts
-      .where((a) => a.type == AccountType.cashbox || a.type == AccountType.bank)
-      .fold(0.0, (s, a) => s + a.balance);
+  double get totalCashBalance => cashboxesAndBanks.fold(0.0, (s, a) => s + a.balance);
 
   double get totalReceivables => accounts
       .where((a) => a.type == AccountType.customer)
@@ -104,7 +123,9 @@ class MizanStore extends ChangeNotifier {
   Future<void> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     isDarkMode = prefs.getBool('mizan_dark') ?? false;
+    MizanL10n.loadCustomPacksFromJson(prefs.getString('mizan_custom_lang_packs'));
     languageCode = prefs.getString('mizan_lang') ?? 'ar';
+    sealConfig = OfficialSealConfig.decodeOrDefault(prefs.getString('mizan_official_seal'));
     entityName = prefs.getString('mizan_entity') ?? entityName;
     bookCurrency = prefs.getString('mizan_book_curr') ?? 'USD';
     countryPackCode = prefs.getString('mizan_country') ?? 'YE';
@@ -136,9 +157,9 @@ class MizanStore extends ChangeNotifier {
       if (!branches.contains(currentBranch)) currentBranch = branches.first;
     }
 
-    final wRows = await db.query('warehouses');
-    if (wRows.isNotEmpty) {
-      warehouses = wRows.map((e) => e['name'] as String).toList();
+    warehouseRecords = await db.query('warehouses');
+    if (warehouseRecords.isNotEmpty) {
+      warehouses = warehouseRecords.map((e) => e['name'] as String).toList();
     }
 
     final accRows = await db.query('accounts', orderBy: 'code ASC');
@@ -164,7 +185,8 @@ class MizanStore extends ChangeNotifier {
       final line = DocumentLine.fromMap(dl);
       linesByDoc.putIfAbsent(line.documentId, () => []).add(line);
     }
-    final docRows = await db.query('documents', orderBy: 'doc_date DESC');
+    _cachedAudit = null;
+    final docRows = await db.query('documents', orderBy: 'doc_date DESC', limit: 150);
     documents = docRows
         .map((m) => MizanDocument.fromMap(m, linesByDoc[m['id'] as String] ?? []))
         .toList();
@@ -175,7 +197,7 @@ class MizanStore extends ChangeNotifier {
       final line = JournalLine.fromMap(jl);
       linesByJournal.putIfAbsent(line.headerId, () => []).add(line);
     }
-    final jHeaderRows = await db.query('journal_headers', orderBy: 'entry_date DESC');
+    final jHeaderRows = await db.query('journal_headers', orderBy: 'entry_date DESC', limit: 150);
     journals = jHeaderRows
         .map((m) => JournalHeader.fromMap(m, linesByJournal[m['id'] as String] ?? []))
         .toList();
@@ -198,7 +220,7 @@ class MizanStore extends ChangeNotifier {
     final ordRows = await db.query('storefront_orders', orderBy: 'created_at DESC');
     storefrontOrders = ordRows.map((m) => StorefrontOrder.fromMap(m)).toList();
 
-    final outRows = await db.query('sync_outbox', orderBy: 'created_at DESC');
+    final outRows = await db.query('sync_outbox', orderBy: 'created_at DESC', limit: 150);
     syncOutbox = outRows.map((m) => SyncOutboxItem.fromMap(m)).toList();
 
     auditEvents = await db.query('audit_events', orderBy: 'id DESC', limit: 60);
@@ -215,20 +237,20 @@ class MizanStore extends ChangeNotifier {
         conflictAlgorithm: ConflictAlgorithm.ignore);
 
     final baseAccounts = [
-      MizanAccount(id: 'acc-cash', code: '1101', name: 'الصندوق الرئيسي', nameI18n: {'en': 'Main Cashbox', 'fr': 'Caisse Principale', 'tr': 'Ana Kasa', 'ur': 'مرکزی کیش باکس'}, type: AccountType.cashbox, currency: bookCurrency),
-      MizanAccount(id: 'acc-bank', code: '1102', name: 'الحساب البنكي', nameI18n: {'en': 'Main Bank', 'fr': 'Banque', 'tr': 'Ana Banka', 'ur': 'مرکزی بینک'}, type: AccountType.bank, currency: bookCurrency),
-      MizanAccount(id: 'acc-walkin', code: '1200', name: 'عميل نقدي مباشر', nameI18n: {'en': 'Walk-in Cash Customer', 'fr': 'Client Comptant', 'tr': 'Peşin Müşteri', 'ur': 'نقد گاہک'}, type: AccountType.customer, currency: bookCurrency),
-      MizanAccount(id: 'acc-cust-1', code: '1201', name: 'شركة النور للتجارة', nameI18n: {'en': 'Al-Noor Trading Co.'}, type: AccountType.customer, currency: bookCurrency, creditLimit: 5000),
-      MizanAccount(id: 'acc-inv', code: '1301', name: 'المخزون السلعي', nameI18n: {'en': 'Inventory Asset'}, type: AccountType.asset, currency: bookCurrency),
-      MizanAccount(id: 'acc-fa', code: '1501', name: 'الأصول الثابتة والمعدات', nameI18n: {'en': 'Fixed Assets & Equipment'}, type: AccountType.asset, currency: bookCurrency),
-      MizanAccount(id: 'acc-sup-1', code: '2101', name: 'مصنع مياه صحة', nameI18n: {'en': 'Seha Water Factory'}, type: AccountType.supplier, currency: bookCurrency),
-      MizanAccount(id: 'acc-vat', code: '2201', name: 'ضريبة القيمة المضافة المستحقة', nameI18n: {'en': 'VAT Payable'}, type: AccountType.liability, currency: bookCurrency),
-      MizanAccount(id: 'acc-ret', code: '2202', name: 'تأمينات ومحتجزات المقاولات', nameI18n: {'en': 'Contracting Retention'}, type: AccountType.liability, currency: bookCurrency),
-      MizanAccount(id: 'acc-eq', code: '3101', name: 'رأس المال', nameI18n: {'en': 'Owner Equity'}, type: AccountType.equity, currency: bookCurrency),
-      MizanAccount(id: 'acc-rev', code: '4101', name: 'إيرادات المبيعات والخدمات', nameI18n: {'en': 'Sales & Service Revenue'}, type: AccountType.revenue, currency: bookCurrency),
-      MizanAccount(id: 'acc-fx', code: '4901', name: 'أرباح وخسائر فروق العملة (IAS 21)', nameI18n: {'en': 'FX Gain/Loss (IAS 21)'}, type: AccountType.revenue, currency: bookCurrency),
-      MizanAccount(id: 'acc-cogs', code: '5101', name: 'تكلفة البضاعة المباعة والتصنيع', nameI18n: {'en': 'COGS & Production Cost'}, type: AccountType.expense, currency: bookCurrency),
-      MizanAccount(id: 'acc-exp', code: '5201', name: 'مصروفات تشغيلية وإهلاك', nameI18n: {'en': 'Operating & Depreciation Expense'}, type: AccountType.expense, currency: bookCurrency),
+      MizanAccount(id: 'acc-cash', code: '1101', name: 'الصندوق الرئيسي', nameI18n: {'en': 'Main Cashbox', 'zh': '主现金账户', 'fr': 'Caisse Principale', 'tr': 'Ana Kasa', 'ur': 'مرکزی کیش باکس'}, type: AccountType.cashbox, currency: bookCurrency),
+      MizanAccount(id: 'acc-bank', code: '1102', name: 'الحساب البنكي', nameI18n: {'en': 'Main Bank', 'zh': '主银行账户', 'fr': 'Banque', 'tr': 'Ana Banka', 'ur': 'مرکزی بینک'}, type: AccountType.bank, currency: bookCurrency),
+      MizanAccount(id: 'acc-walkin', code: '1200', name: 'عميل نقدي مباشر', nameI18n: {'en': 'Walk-in Cash Customer', 'zh': '散客现金客户', 'fr': 'Client Comptant', 'tr': 'Peşin Müşteri', 'ur': 'نقد گاہک'}, type: AccountType.customer, currency: bookCurrency),
+      MizanAccount(id: 'acc-cust-1', code: '1201', name: 'شركة النور للتجارة', nameI18n: {'en': 'Al-Noor Trading Co.', 'zh': '诺尔贸易公司'}, type: AccountType.customer, currency: bookCurrency, creditLimit: 5000),
+      MizanAccount(id: 'acc-inv', code: '1301', name: 'المخزون السلعي', nameI18n: {'en': 'Inventory Asset', 'zh': '库存资产'}, type: AccountType.asset, currency: bookCurrency),
+      MizanAccount(id: 'acc-fa', code: '1501', name: 'الأصول الثابتة والمعدات', nameI18n: {'en': 'Fixed Assets & Equipment', 'zh': '固定资产'}, type: AccountType.asset, currency: bookCurrency),
+      MizanAccount(id: 'acc-sup-1', code: '2101', name: 'مصنع مياه صحة', nameI18n: {'en': 'Seha Water Factory', 'zh': 'Seha 纯净水厂'}, type: AccountType.supplier, currency: bookCurrency),
+      MizanAccount(id: 'acc-vat', code: '2201', name: 'ضريبة القيمة المضافة المستحقة', nameI18n: {'en': 'VAT Payable', 'zh': '应交增值税'}, type: AccountType.liability, currency: bookCurrency),
+      MizanAccount(id: 'acc-ret', code: '2202', name: 'تأمينات ومحتجزات المقاولات', nameI18n: {'en': 'Contracting Retention', 'zh': '工程质保金'}, type: AccountType.liability, currency: bookCurrency),
+      MizanAccount(id: 'acc-eq', code: '3101', name: 'رأس المال', nameI18n: {'en': 'Owner Equity', 'zh': '实收资本'}, type: AccountType.equity, currency: bookCurrency),
+      MizanAccount(id: 'acc-rev', code: '4101', name: 'إيرادات المبيعات والخدمات', nameI18n: {'en': 'Sales & Service Revenue', 'zh': '营业收入'}, type: AccountType.revenue, currency: bookCurrency),
+      MizanAccount(id: 'acc-fx', code: '4901', name: 'أرباح وخسائر فروق العملة (IAS 21)', nameI18n: {'en': 'FX Gain/Loss (IAS 21)', 'zh': '汇兑损益 (IAS 21)'}, type: AccountType.revenue, currency: bookCurrency),
+      MizanAccount(id: 'acc-cogs', code: '5101', name: 'تكلفة البضاعة المباعة والتصنيع', nameI18n: {'en': 'COGS & Production Cost', 'zh': '营业成本'}, type: AccountType.expense, currency: bookCurrency),
+      MizanAccount(id: 'acc-exp', code: '5201', name: 'مصروفات تشغيلية وإهلاك', nameI18n: {'en': 'Operating & Depreciation Expense', 'zh': '运营与折旧费用'}, type: AccountType.expense, currency: bookCurrency),
     ];
     for (final a in baseAccounts) {
       await db.insert('accounts', a.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
@@ -239,6 +261,7 @@ class MizanStore extends ChangeNotifier {
       FxRateRecord(id: 'fx-usd', currencyCode: 'USD', currencyName: 'US Dollar — دولار أمريكي', rateToBook: 1.0, effectiveFrom: now),
       FxRateRecord(id: 'fx-sar', currencyCode: 'SAR', currencyName: 'Saudi Riyal — ريال سعودي', rateToBook: 0.2667, effectiveFrom: now),
       FxRateRecord(id: 'fx-yer', currencyCode: 'YER', currencyName: 'Yemeni Rial — ريال يمني', rateToBook: 0.00188, effectiveFrom: now),
+      FxRateRecord(id: 'fx-cny', currencyCode: 'CNY', currencyName: 'Chinese Yuan — يوان صيني (¥)', rateToBook: 0.138, effectiveFrom: now),
       FxRateRecord(id: 'fx-aed', currencyCode: 'AED', currencyName: 'UAE Dirham — درهم إماراتي', rateToBook: 0.2723, effectiveFrom: now),
       FxRateRecord(id: 'fx-eur', currencyCode: 'EUR', currencyName: 'Euro — يورو أوروبي', rateToBook: 1.085, effectiveFrom: now),
     ];
@@ -246,7 +269,6 @@ class MizanStore extends ChangeNotifier {
       await db.insert('fx_rates', r.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
     }
 
-    // Seed 2 rich multi-unit items with canonical MGID
     final waterId = 'item-water-1';
     final waterMgid = MizanSha256.generateMgid('WTR', 'مياه صحة نقية 500 مل', 'عبوة');
     final waterItem = MizanItem(
@@ -254,7 +276,7 @@ class MizanStore extends ChangeNotifier {
       mgid: waterMgid,
       sku: 'WTR-500',
       name: 'مياه صحة نقية 500 مل',
-      nameI18n: {'en': 'Seha Pure Water 500ml', 'fr': 'Eau Pure Seha 500ml', 'tr': 'Seha Saf Su 500ml', 'ur': 'صحت صاف پانی 500ml'},
+      nameI18n: {'en': 'Seha Pure Water 500ml', 'zh': 'Seha 纯净水 500ml'},
       baseUnit: 'عبوة',
       warehouse: 'المخزن الرئيسي',
       binLocation: 'A-01',
@@ -283,7 +305,7 @@ class MizanStore extends ChangeNotifier {
       mgid: MizanSha256.generateMgid('SRV', 'باقة صيانة ودعم فني شهري', 'ساعة'),
       sku: 'SRV-001',
       name: 'باقة صيانة ودعم فني شهري',
-      nameI18n: {'en': 'Monthly Technical Support Plan'},
+      nameI18n: {'en': 'Monthly Technical Support Plan', 'zh': '月度技术支持套餐'},
       isService: true,
       baseUnit: 'ساعة',
       warehouse: 'المخزن الرئيسي',
@@ -334,6 +356,8 @@ class MizanStore extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('mizan_dark', isDarkMode);
     await prefs.setString('mizan_lang', languageCode);
+    await prefs.setString('mizan_official_seal', sealConfig.encode());
+    await prefs.setString('mizan_custom_lang_packs', MizanL10n.serializeCustomPacksJson());
     await prefs.setString('mizan_entity', entityName);
     await prefs.setString('mizan_book_curr', bookCurrency);
     await prefs.setString('mizan_country', countryPackCode);
@@ -359,9 +383,84 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
+
+
+  Future<void> saveNotificationPrefs(Map<String, dynamic> prefsMap) async {
+    notificationPrefs = Map<String, dynamic>.from(prefsMap);
+    final db = await MizanDatabase.instance();
+    await db.insert(
+      'notification_rules',
+      {'key': 'default', 'config_json': jsonEncode(notificationPrefs), 'updated_at': DateTime.now().toIso8601String()},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    notifyListeners();
+  }
+
+  double estimatedDailyBurnRate(String itemId) {
+    double totalOut = 0;
+    for (final d in documents) {
+      for (final l in d.lines) {
+        if (l.itemId == itemId) totalOut += l.baseQty;
+      }
+    }
+    return totalOut > 0 ? (totalOut / 30.0) : 2.0;
+  }
+
+  Future<void> updateOfficialSeal(OfficialSealConfig cfg) async {
+    sealConfig = cfg;
+    await MizanDatabase.saveEffectiveSetting('official_seal', cfg.encode());
+    await _savePrefs();
+    notifyListeners();
+  }
+
   Future<void> setLanguage(String code) async {
     languageCode = code;
     await _savePrefs();
+    notifyListeners();
+  }
+
+  /// Registers and activates any external user-provided JSON language pack worldwide.
+  Future<void> installAndActivateCustomLanguage({
+    required String code,
+    required String nativeName,
+    required bool isRtl,
+    required Map<String, String> translations,
+  }) async {
+    MizanL10n.registerCustomLanguage(
+      code: code,
+      nativeName: nativeName,
+      isRtl: isRtl,
+      translations: translations,
+    );
+    languageCode = code.trim().toLowerCase();
+    await MizanDatabase.saveEffectiveSetting('language_pack', '$languageCode:$nativeName');
+    await _savePrefs();
+    notifyListeners();
+  }
+
+  /// Changes the system book currency to ANY global ISO/custom currency code (e.g., CNY, GBP, JPY).
+  Future<void> setGlobalBookCurrency({
+    required String newCurrencyCode,
+    String currencyName = '',
+  }) async {
+    final code = newCurrencyCode.trim().toUpperCase();
+    if (code.isEmpty) return;
+    bookCurrency = code;
+    final db = await MizanDatabase.instance();
+    await db.insert(
+      'fx_rates',
+      FxRateRecord(
+        id: 'fx-${code.toLowerCase()}',
+        currencyCode: code,
+        currencyName: currencyName.trim().isEmpty ? code : currencyName.trim(),
+        rateToBook: 1.0,
+        effectiveFrom: DateTime.now(),
+      ).toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await MizanDatabase.saveEffectiveSetting('book_currency', code);
+    await _savePrefs();
+    await _reloadRelationalTables(db);
     notifyListeners();
   }
 
@@ -400,7 +499,6 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// True 0.00 Zero-Start Fresh Entity Reset (preserves relational schema & core COA at 0.00).
   Future<void> startFreshEntity({
     required String newEntityName,
     required String newBranchName,
@@ -408,26 +506,16 @@ class MizanStore extends ChangeNotifier {
   }) async {
     final db = await MizanDatabase.instance();
     for (final tbl in [
-      'documents',
-      'document_lines',
-      'journal_headers',
-      'journal_lines',
-      'fixed_assets',
-      'budgets',
-      'storefront_orders',
-      'sync_outbox',
-      'accounts',
-      'items',
-      'item_units',
-      'branches',
-      'warehouses',
+      'documents', 'document_lines', 'journal_headers', 'journal_lines',
+      'fixed_assets', 'budgets', 'storefront_orders', 'sync_outbox',
+      'accounts', 'items', 'item_units', 'branches', 'warehouses',
     ]) {
       await db.delete(tbl);
     }
 
     entityName = newEntityName.trim().isEmpty ? 'منشأة جديدة' : newEntityName.trim();
     currentBranch = newBranchName.trim().isEmpty ? 'الفرع الرئيسي' : newBranchName.trim();
-    bookCurrency = newBookCurrency;
+    bookCurrency = newBookCurrency.trim().toUpperCase();
     fiscalLockDate = null;
 
     await db.insert('branches', {'id': 'br-1', 'name': currentBranch, 'is_active': 1});
@@ -472,11 +560,42 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addWarehouse(String name) async {
+  Future<void> addWarehouse(String name, {String? branchName}) async {
     if (name.trim().isEmpty) return;
     final db = await MizanDatabase.instance();
-    await db.insert('warehouses', {'id': MizanUuidV7.next(), 'name': name.trim(), 'branch_name': currentBranch},
-        conflictAlgorithm: ConflictAlgorithm.ignore);
+    await db.insert(
+      'warehouses',
+      {'id': MizanUuidV7.next(), 'name': name.trim(), 'branch_name': branchName ?? currentBranch},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await _reloadRelationalTables(db);
+    notifyListeners();
+  }
+
+  /// Safely renames and restructures a warehouse, cascading the new name across items and accounts.
+  Future<void> renameAndRestructureWarehouse({
+    required String warehouseId,
+    required String oldName,
+    required String newName,
+    required String newBranchName,
+  }) async {
+    final clean = newName.trim();
+    if (clean.isEmpty) return;
+    final db = await MizanDatabase.instance();
+    await db.transaction((txn) async {
+      await txn.update(
+        'warehouses',
+        {'name': clean, 'branch_name': newBranchName},
+        where: 'id = ?',
+        whereArgs: [warehouseId],
+      );
+      if (oldName != clean) {
+        await txn.update('items', {'warehouse': clean}, where: 'warehouse = ?', whereArgs: [oldName]);
+        await txn.update('accounts', {'default_warehouse': clean}, where: 'default_warehouse = ?', whereArgs: [oldName]);
+        await txn.update('documents', {'warehouse': clean}, where: 'warehouse = ?', whereArgs: [oldName]);
+      }
+    });
+    await MizanDatabase.saveEffectiveSetting('warehouse_rename_$warehouseId', '$oldName->$clean ($newBranchName)');
     await _reloadRelationalTables(db);
     notifyListeners();
   }
@@ -489,6 +608,96 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Edits an existing customer, supplier, cashbox, or bank account safely (cascading renamed title).
+  Future<void> updateAccount(MizanAccount updated) async {
+    final db = await MizanDatabase.instance();
+    await db.transaction((txn) async {
+      await txn.update('accounts', updated.toMap(), where: 'id = ?', whereArgs: [updated.id]);
+      await txn.update(
+        'journal_lines',
+        {'account_name': updated.name},
+        where: 'account_id = ?',
+        whereArgs: [updated.id],
+      );
+    });
+    await _queueOutbox(db, 'account_update', updated.toMap());
+    await _reloadRelationalTables(db);
+    notifyListeners();
+  }
+
+  /// Posts a custody/opening/current debit or credit balance directly onto a customer/party account.
+  Future<String?> postPartyCustodyOrBalance({
+    required MizanAccount party,
+    required double amount,
+    required bool isDebitOnParty,
+    required String description,
+    String contraAccountId = 'acc-eq',
+  }) async {
+    if (amount <= 0) return 'أدخل مبلغاً صحيحاً أكبر من الصفر.';
+    final contra = accounts.firstWhere(
+      (a) => a.id == contraAccountId,
+      orElse: () => accounts.first,
+    );
+    final fx = fxRateFor(party.currency);
+    return postCompoundJournal(
+      description: description.trim().isEmpty
+          ? (isDebitOnParty ? 'إثبات ذمة/عهدة على ${party.name}' : 'إثبات رصيد دائن لصالح ${party.name}')
+          : description.trim(),
+      category: 'CUSTODY_BALANCE',
+      lines: isDebitOnParty
+          ? [
+              JournalLine(id: '', headerId: '', accountId: party.id, accountName: party.name, debit: amount, credit: 0, currency: party.currency, fxRate: fx),
+              JournalLine(id: '', headerId: '', accountId: contra.id, accountName: contra.name, debit: 0, credit: amount, currency: party.currency, fxRate: fx),
+            ]
+          : [
+              JournalLine(id: '', headerId: '', accountId: contra.id, accountName: contra.name, debit: amount, credit: 0, currency: party.currency, fxRate: fx),
+              JournalLine(id: '', headerId: '', accountId: party.id, accountName: party.name, debit: 0, credit: amount, currency: party.currency, fxRate: fx),
+            ],
+    );
+  }
+
+  /// Imports customers/contacts from VCF, CSV, TSV, JSON, or TXT (avoiding duplicate phone/name).
+  Future<int> importCustomersFromDryRun(List<Map<String, String>> rows) async {
+    int count = 0;
+    for (final r in rows) {
+      final name = r['Name'] ?? r['الاسم'] ?? r['name'] ?? r['FN'] ?? '';
+      if (name.trim().isEmpty) continue;
+      final phone = r['Phone'] ?? r['الهاتف'] ?? r['phone'] ?? r['TEL'] ?? '';
+      final existing = accounts.where(
+        (a) => a.name.trim() == name.trim() || (phone.isNotEmpty && a.phone.trim() == phone.trim()),
+      );
+      if (existing.isNotEmpty) continue;
+      final typeRaw = (r['Type'] ?? r['النوع'] ?? 'customer').toLowerCase();
+      final accType = typeRaw.contains('sup') || typeRaw.contains('مورد')
+          ? AccountType.supplier
+          : AccountType.customer;
+      final creditLimit = double.tryParse(r['CreditLimit'] ?? r['سقف المديونية'] ?? '0') ?? 0;
+      final code = r['Code'] ?? '12${accounts.length + count + 10}';
+      final acc = MizanAccount(
+        id: MizanUuidV7.next(),
+        code: code,
+        name: name.trim(),
+        type: accType,
+        currency: bookCurrency,
+        phone: phone.trim(),
+        creditLimit: creditLimit,
+        defaultWarehouse: r['DefaultWarehouse'] ?? warehouses.first,
+      );
+      await addAccount(acc);
+      final openingBal = double.tryParse(r['Balance'] ?? r['الرصيد'] ?? '0') ?? 0;
+      if (openingBal.abs() > 0.001) {
+        await postPartyCustodyOrBalance(
+          party: acc,
+          amount: openingBal.abs(),
+          isDebitOnParty: openingBal > 0,
+          description: 'رصيد افتتاحي مستورد لحساب ${acc.name}',
+        );
+      }
+      count++;
+    }
+    return count;
+  }
+
   Future<void> upsertItem(MizanItem item) async {
     final db = await MizanDatabase.instance();
     await db.insert('items', item.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
@@ -499,6 +708,89 @@ class MizanStore extends ChangeNotifier {
     await _queueOutbox(db, 'item', item.toMap());
     await _reloadRelationalTables(db);
     notifyListeners();
+  }
+
+  /// Smart Upsert for Items from CSV/TSV/JSON/TXT: updates existing by MGID/SKU/Barcode or inserts new.
+  Future<Map<String, int>> importOrUpdateItemsFromDryRun(List<Map<String, String>> rows) async {
+    int inserted = 0;
+    int updated = 0;
+    for (final r in rows) {
+      final name = r['Name'] ?? r['الاسم'] ?? r['name'] ?? '';
+      if (name.trim().isEmpty) continue;
+      final baseUnit = r['BaseUnit'] ?? r['الوحدة'] ?? r['unit'] ?? 'حبة';
+      final sku = r['SKU'] ?? r['sku'] ?? 'IMP-${1000 + inserted + updated}';
+      final barcode = r['Barcode'] ?? r['الباركود'] ?? r['barcode'] ?? '';
+      final rawMgid = r['MGID'] ?? r['mgid'] ?? '';
+      final cost = double.tryParse(r['CostPrice'] ?? r['التكلفة'] ?? r['cost'] ?? '0') ?? 0;
+      final sale = double.tryParse(r['SalePrice'] ?? r['السعر'] ?? r['price'] ?? '0') ?? 0;
+      final qty = double.tryParse(r['StockQty'] ?? r['الكمية'] ?? r['qty'] ?? '0') ?? 0;
+      final wh = r['Warehouse'] ?? r['المخزن'] ?? warehouses.first;
+
+      final matchList = items.where((it) =>
+          (rawMgid.isNotEmpty && it.mgid == rawMgid) ||
+          (sku.isNotEmpty && it.sku == sku) ||
+          (barcode.isNotEmpty && it.barcode == barcode)).toList();
+
+      if (matchList.isNotEmpty) {
+        final ex = matchList.first;
+        await upsertItem(MizanItem(
+          id: ex.id,
+          mgid: ex.mgid,
+          sku: ex.sku,
+          name: name.trim(),
+          localAlias: ex.localAlias,
+          nameI18n: ex.nameI18n,
+          isService: ex.isService,
+          baseUnit: baseUnit,
+          units: ex.units,
+          warehouse: wh,
+          binLocation: ex.binLocation,
+          barcode: barcode.isEmpty ? ex.barcode : barcode,
+          batchNo: ex.batchNo,
+          expiryDate: ex.expiryDate,
+          serialNo: ex.serialNo,
+          costPrice: cost > 0 ? cost : ex.costPrice,
+          salePrice: sale > 0 ? sale : ex.salePrice,
+          wholesalePrice: sale > 0 ? sale * 0.9 : ex.wholesalePrice,
+          marketPrice: ex.marketPrice,
+          stockQty: qty > 0 ? qty : ex.stockQty,
+          minStock: ex.minStock,
+        ));
+        updated++;
+      } else {
+        final id = MizanUuidV7.next();
+        final mgid = rawMgid.startsWith('MGID-')
+            ? rawMgid
+            : MizanSha256.generateMgid('IMP', name, baseUnit);
+        await upsertItem(MizanItem(
+          id: id,
+          mgid: mgid,
+          sku: sku,
+          name: name.trim(),
+          baseUnit: baseUnit,
+          units: [
+            ItemUnit(
+              id: MizanUuidV7.next(),
+              itemId: id,
+              name: baseUnit,
+              factorToBase: 1,
+              barcode: barcode,
+              salePrice: sale,
+              isDefaultSale: true,
+            ),
+          ],
+          warehouse: wh,
+          barcode: barcode,
+          costPrice: cost,
+          salePrice: sale,
+          wholesalePrice: sale * 0.9,
+          marketPrice: sale * 1.05,
+          stockQty: qty,
+        ));
+        inserted++;
+      }
+    }
+    return {'inserted': inserted, 'updated': updated};
   }
 
   Future<void> transferStock({
@@ -572,41 +864,6 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> importItemsFromDryRun(List<Map<String, String>> rows) async {
-    int count = 0;
-    for (final r in rows) {
-      final name = r['Name'] ?? r['الاسم'] ?? r.values.first;
-      if (name.trim().isEmpty) continue;
-      final baseUnit = r['BaseUnit'] ?? r['الوحدة'] ?? 'حبة';
-      final id = MizanUuidV7.next();
-      final sku = r['SKU'] ?? 'IMP-${1000 + count}';
-      final mgid = (r['MGID'] != null && r['MGID']!.startsWith('MGID-'))
-          ? r['MGID']!
-          : MizanSha256.generateMgid('IMP', name, baseUnit);
-      final cost = double.tryParse(r['CostPrice'] ?? r['التكلفة'] ?? '0') ?? 0;
-      final sale = double.tryParse(r['SalePrice'] ?? r['السعر'] ?? '0') ?? 0;
-      final qty = double.tryParse(r['StockQty'] ?? r['الكمية'] ?? '0') ?? 0;
-      await upsertItem(MizanItem(
-        id: id,
-        mgid: mgid,
-        sku: sku,
-        name: name,
-        baseUnit: baseUnit,
-        units: [ItemUnit(id: MizanUuidV7.next(), itemId: id, name: baseUnit, factorToBase: 1, salePrice: sale, isDefaultSale: true)],
-        warehouse: r['Warehouse'] ?? warehouses.first,
-        barcode: r['Barcode'] ?? '',
-        costPrice: cost,
-        salePrice: sale,
-        wholesalePrice: sale * 0.9,
-        marketPrice: sale * 1.05,
-        stockQty: qty,
-      ));
-      count++;
-    }
-    return count;
-  }
-
-  /// Posts a strictly balanced multi-line compound journal entry and updates account balances.
   Future<String?> postCompoundJournal({
     required String description,
     required String category,
@@ -628,7 +885,7 @@ class MizanStore extends ChangeNotifier {
     final db = await MizanDatabase.instance();
     final headerId = MizanUuidV7.next();
     final refNo = 'JV-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}';
-    final prevHash = journals.isNotEmpty ? journals.first.sha256Hash : 'GENESIS_MIZAN_V33_IFRS';
+    final prevHash = journals.isNotEmpty ? journals.first.sha256Hash : 'GENESIS_MIZAN_V34_IFRS';
     final hash = MizanSha256.digestHex('$prevHash|$headerId|$refNo|$totalDr|$totalCr|$description');
 
     final header = JournalHeader(
@@ -681,7 +938,6 @@ class MizanStore extends ChangeNotifier {
     return null;
   }
 
-  /// Non-deletable reversing entry: flips every debit/credit line of an existing journal.
   Future<String?> reverseJournal(String headerId) async {
     final orig = journals.firstWhere((j) => j.id == headerId);
     final flipped = orig.lines
@@ -706,7 +962,6 @@ class MizanStore extends ChangeNotifier {
     );
   }
 
-  /// Unified Operational Document Posting Engine across all 5+1 Sector Cycles.
   Future<String?> postOperationalDocument(MizanDocument doc) async {
     if (fiscalLockDate != null && !doc.docDate.isAfter(fiscalLockDate!)) {
       return 'الفترة المالية مقفلة حتى ${fiscalLockDate!.toIso8601String().substring(0, 10)}';
@@ -736,10 +991,10 @@ class MizanStore extends ChangeNotifier {
       }
     });
 
-    // Build balanced compound journal lines
     final partyId = doc.partyId.isEmpty ? 'acc-walkin' : doc.partyId;
     final partyName = doc.partyName.isEmpty ? 'عميل نقدي مباشر' : doc.partyName;
     final cashId = doc.cashboxId.isEmpty ? 'acc-cash' : doc.cashboxId;
+    final cashAcc = accounts.firstWhere((a) => a.id == cashId, orElse: () => accounts.first);
     final taxAmt = doc.subtotal * (doc.taxPercent / 100.0);
     final retentionAmt = doc.subtotal * (doc.retentionPercent / 100.0);
     final netRevenue = doc.totalAmount - taxAmt;
@@ -750,7 +1005,7 @@ class MizanStore extends ChangeNotifier {
 
     if (!isPurchase) {
       if (doc.paidAmount > 0) {
-        jLines.add(JournalLine(id: '', headerId: '', accountId: cashId, accountName: 'الصندوق الرئيسي', debit: doc.paidAmount, credit: 0, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
+        jLines.add(JournalLine(id: '', headerId: '', accountId: cashAcc.id, accountName: cashAcc.name, debit: doc.paidAmount, credit: 0, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
       }
       if (unpaid > 0) {
         jLines.add(JournalLine(id: '', headerId: '', accountId: partyId, accountName: partyName, debit: unpaid, credit: 0, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
@@ -765,7 +1020,7 @@ class MizanStore extends ChangeNotifier {
     } else {
       jLines.add(JournalLine(id: '', headerId: '', accountId: 'acc-inv', accountName: 'المخزون السلعي', debit: doc.totalAmount, credit: 0, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
       if (doc.paidAmount > 0) {
-        jLines.add(JournalLine(id: '', headerId: '', accountId: cashId, accountName: 'الصندوق الرئيسي', debit: 0, credit: doc.paidAmount, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
+        jLines.add(JournalLine(id: '', headerId: '', accountId: cashAcc.id, accountName: cashAcc.name, debit: 0, credit: doc.paidAmount, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
       }
       if (unpaid > 0) {
         jLines.add(JournalLine(id: '', headerId: '', accountId: partyId, accountName: partyName, debit: 0, credit: unpaid, currency: doc.currency, fxRate: doc.fxRate, costCenter: doc.costCenter));
@@ -790,7 +1045,6 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// IAS 21 Automated Foreign Currency Revaluation Posting.
   Future<String?> postFxRevaluation({
     required String accountId,
     required double revaluationDiffBook,
@@ -918,7 +1172,6 @@ class MizanStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Domain 9: Approves an isolated storefront order and posts it to the ledger.
   Future<String?> approveStorefrontOrder(String orderId) async {
     final ord = storefrontOrders.firstWhere((o) => o.id == orderId);
     final total = ord.qty * ord.unitPrice;
@@ -962,7 +1215,6 @@ class MizanStore extends ChangeNotifier {
     return err;
   }
 
-  /// Domain 10: Controlled Viral MGID Propagation with Strict Cost Isolation & Local Alias.
   Future<String> propagateMgidPayload(String jsonPayload, {String localAlias = ''}) async {
     try {
       final m = jsonDecode(jsonPayload) as Map<String, dynamic>;
@@ -995,7 +1247,7 @@ class MizanStore extends ChangeNotifier {
         units: units,
         warehouse: warehouses.first,
         barcode: m['barcode']?.toString() ?? '',
-        costPrice: 0.0, // Cost strictly isolated!
+        costPrice: 0.0,
         salePrice: 0.0,
         wholesalePrice: 0.0,
         marketPrice: 0.0,
@@ -1007,7 +1259,6 @@ class MizanStore extends ChangeNotifier {
     }
   }
 
-  /// Network Layer: Multi-Party Netting / Clearing (3+ parties with mutual consent).
   Future<String?> executeMultiPartyNetting({
     required String partyAId,
     required String partyBId,

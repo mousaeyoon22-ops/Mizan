@@ -4,6 +4,8 @@ import '../models/mizan_models.dart';
 import '../outputs/mizan_outputs.dart';
 import '../state/mizan_store.dart';
 import '../theme/mizan_theme.dart';
+import '../l10n/mizan_l10n.dart';
+import '../widgets/mizan_guidance.dart';
 import '../widgets/mizan_widgets.dart';
 
 class InvoicesScreen extends StatefulWidget {
@@ -19,7 +21,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
   Widget build(BuildContext context) {
     final s = widget.store;
     return Scaffold(
-      appBar: AppBar(title: Text(s.t('nav_invoices'))),
+      appBar: AppBar(title: Text(s.t('nav_invoices')), actions: [MizanGuidance.helpButton(context, 'invoices')]),
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
@@ -45,12 +47,12 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                               style: const TextStyle(fontWeight: FontWeight.w800),
                             ),
                           ),
-                          MizanBadge(text: doc.sectorCycle.name, color: MizanColors.primary),
+                          MizanBadge(text: MizanL10n.sectorCycleLabel(s.languageCode, doc.sectorCycle.name), color: MizanColors.primary),
                         ],
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '${doc.docType.name} · ${doc.docDate.toIso8601String().substring(0, 10)} · الإجمالي: ${doc.totalAmount.toStringAsFixed(2)} ${doc.currency} (المدفوع: ${doc.paidAmount.toStringAsFixed(2)})',
+                        '${MizanL10n.docTypeLabel(s.languageCode, doc.docType.name)} · ${doc.docDate.toIso8601String().substring(0, 10)} · الإجمالي: ${doc.totalAmount.toStringAsFixed(2)} ${doc.currency} (المدفوع: ${doc.paidAmount.toStringAsFixed(2)})',
                         style: const TextStyle(fontSize: 13),
                       ),
                       const SizedBox(height: 10),
@@ -63,6 +65,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                                 doc: doc,
                                 entityName: s.entityName,
                                 bookCurrency: s.bookCurrency,
+                                seal: s.sealConfig,
                               );
                               await MizanOutputs.sharePdfToWhatsApp(
                                 bytes: bytes,
@@ -79,6 +82,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                                 doc: doc,
                                 entityName: s.entityName,
                                 bookCurrency: s.bookCurrency,
+                                seal: s.sealConfig,
                                 thermal80mm: true,
                               );
                               await MizanOutputs.printPdfDocument(
@@ -144,7 +148,8 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                 DropdownButtonFormField<SectorCycle>(
                   value: cycle,
                   decoration: const InputDecoration(labelText: 'الدورة القطاعية'),
-                  items: SectorCycle.values.map((c) => DropdownMenuItem(value: c, child: Text(c.name))).toList(),
+                  isExpanded: true,
+                  items: SectorCycle.values.map((c) => DropdownMenuItem(value: c, child: Text(MizanL10n.sectorCycleLabel(s.languageCode, c.name)))).toList(),
                   onChanged: (v) {
                     setSt(() {
                       cycle = v ?? SectorCycle.trade;
@@ -179,19 +184,22 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                     DocumentType.manufacturingOrder,
                     DocumentType.subscriptionBilling,
                     DocumentType.waterRouteDispatch,
-                  ].map((d) => DropdownMenuItem(value: d, child: Text(d.name))).toList(),
+                  ].map((d) => DropdownMenuItem(value: d, child: Text(MizanL10n.docTypeLabel(s.languageCode, d.name)))).toList(),
+                  isExpanded: true,
                   onChanged: (v) => setSt(() => docType = v ?? DocumentType.saleInvoice),
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<PaymentTerm>(
                   value: term,
                   decoration: const InputDecoration(labelText: 'طريقة الدفع'),
-                  items: PaymentTerm.values.map((p) => DropdownMenuItem(value: p, child: Text(p.name))).toList(),
+                  isExpanded: true,
+                  items: PaymentTerm.values.map((p) => DropdownMenuItem(value: p, child: Text(MizanL10n.paymentTermLabel(s.languageCode, p.name)))).toList(),
                   onChanged: (v) => setSt(() => term = v ?? PaymentTerm.cash),
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String?>(
                   value: partyId,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'العميل / المورد (اختياري في النقدي)'),
                   items: [
                     const DropdownMenuItem<String?>(value: null, child: Text('عميل نقدي مباشر (بدون اسم)')),
@@ -202,6 +210,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<MizanItem>(
                   value: selectedItem,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'الصنف / الخدمة'),
                   items: s.items.map((it) => DropdownMenuItem(value: it, child: Text('${it.name} (${it.stockQty} ${it.baseUnit})'))).toList(),
                   onChanged: (v) {
@@ -219,6 +228,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                 if (selectedItem.units.isNotEmpty)
                   DropdownButtonFormField<ItemUnit>(
                     value: selectedUnit,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'وحدة القياس (التحويل الآلي للأساس)'),
                     items: selectedItem.units
                         .map((u) => DropdownMenuItem(value: u, child: Text('${u.name} (×${u.factorToBase})')))

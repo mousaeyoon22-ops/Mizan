@@ -1,6 +1,83 @@
 import 'package:flutter/material.dart';
 import '../theme/mizan_theme.dart';
 
+/// Iconic founding motto emblem: «لكل عملية سجل، ولكل رصيد دليل»
+class MizanMottoBanner extends StatelessWidget {
+  final String motto;
+  final bool compact;
+  final bool onDarkBackground;
+
+  const MizanMottoBanner({
+    super.key,
+    required this.motto,
+    this.compact = false,
+    this.onDarkBackground = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = onDarkBackground
+        ? Colors.white.withValues(alpha: 0.12)
+        : isDarkTheme
+            ? MizanColors.primary.withValues(alpha: 0.22)
+            : MizanColors.primarySoft;
+    final borderColor = onDarkBackground
+        ? MizanColors.accent.withValues(alpha: 0.55)
+        : MizanColors.primary.withValues(alpha: 0.28);
+    final textColor = onDarkBackground
+        ? Colors.white
+        : isDarkTheme
+            ? const Color(0xFFA7F3D0)
+            : MizanColors.primaryDark;
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 16,
+        vertical: compact ? 7 : 11,
+      ),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 3,
+            height: compact ? 16 : 22,
+            decoration: BoxDecoration(
+              color: MizanColors.accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Icon(
+            Icons.verified_outlined,
+            size: compact ? 15 : 18,
+            color: MizanColors.accent,
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              '«$motto»',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: compact ? 12.5 : 15,
+                fontWeight: FontWeight.w800,
+                color: textColor,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class MizanKpiCard extends StatelessWidget {
   final String title;
   final String value;
