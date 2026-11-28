@@ -101,6 +101,7 @@ class MizanDatabase {
       version: schemaVersion,
       onCreate: (db, version) async {
         await _createAllRelationalTables(db);
+        await _createV3NotificationsAndIndexes(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -391,6 +392,22 @@ class MizanDatabase {
   }
 
   /// Silently migrates v3.2 core_state JSON blob into normalized v2 relational tables.
+  static Future<void> _createV3NotificationsAndIndexes(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS notification_rules (
+        key TEXT PRIMARY KEY,
+        config_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_jl_header ON journal_lines(header_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_jl_account ON journal_lines(account_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_jh_date ON journal_headers(entry_date)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_dl_doc ON document_lines(document_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_doc_date ON documents(doc_date)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_fx_curr_date ON fx_rates(currency_code, effective_from)');
+  }
+
   static Future<void> _migrateFromV32CoreState(Database db) async {
     final rows = await db.query(
       'core_state',
